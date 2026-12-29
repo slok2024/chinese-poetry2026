@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="中华诗歌 · 古诗文全文检索与阅读">
+<title>中华诗歌 · 古诗文全文检索</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/app.ico">
+</head>
+<body>
+<header class="site-head">
+  <div class="wrap head-inner">
+    <a class="brand" href="#/" aria-label="返回首页">
+      <span class="seal">詩</span>
+      <span class="brand-text"><b>中华诗歌</b><small>古诗文全文检索</small></span>
+    </a>
+    <nav class="nav" aria-label="主导航">
+      <a href="#/" data-nav="home">首页</a>
+      <a href="#/search" data-nav="search">检索</a>
+      <a href="#/masterpiece" data-nav="masterpiece">名篇</a>
+      <a href="#/authors" data-nav="authors">作者</a>
+      <a href="#/books" data-nav="books">典籍</a>
+      <a href="#/stats" data-nav="stats">统计</a>
+    </nav>
+    <div class="head-tools">
+      <button class="icon-btn" id="random-btn" type="button" title="随机读一首" aria-label="随机读一首">随机</button>
+      <button class="icon-btn" id="theme-btn" type="button" title="切换深色 / 浅色" aria-label="切换主题">◐</button>
+    </div>
+  </div>
+</header>
+
+<main id="app"></main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <p class="foot-brand">诗以言志 · 歌以咏怀</p>
+    <p>数据来源：<a href="https://github.com/chinese-poetry/chinese-poetry" target="_blank" rel="noopener">chinese-poetry</a> · SQLite + FTS5 全文索引 · Go 本地服务</p>
+    <p class="muted">展示保留繁体原文 · 可用简体检索 · 空格分隔多个关键词，关键词前加 - 表示排除</p>
+  </div>
+</footer>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js" defer></script>
+</body>
+</html>
