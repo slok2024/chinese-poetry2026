@@ -2,7 +2,7 @@
 
 基于 [chinese-poetry](https://github.com/chinese-poetry/chinese-poetry) 开源语料构建的离线诗词检索应用：SQLite 全文检索数据库 + Go 单文件服务 + 原生 HTML 前端。无需联网、无需安装依赖，双击 exe 即弹出窗口并自动打开浏览器；**程序与数据库可以整体复制到任意文件夹、改任意名字使用**，不再写死任何安装目录。
 
----
+---阿里云网盘地址：https://www.alipan.com/s/V5y2MhzbC4G
 
 ## 一、目录结构
 
