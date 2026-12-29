@@ -5,6 +5,87 @@ const app = document.getElementById('app');
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 
+/* ---------------- 简繁显示偏好（全站生效，localStorage 记忆；默认简体） ---------------- */
+let LANG = 's';
+try { if (localStorage.getItem('poetry-lang') === 't') LANG = 't'; } catch (e) { /* 隐私模式下忽略 */ }
+let DICT_READY = false;
+let dictPromise = null;
+const T2S_CHARS = new Map();
+const T2S_PHRASES = new Map();
+const T2S_FIRST = new Set();
+
+/* 从后端拉取繁简字典（与建库/服务端同口径：先整词替换、再逐字映射） */
+function loadDict() {
+  if (dictPromise) return dictPromise;
+  dictPromise = api('/api/dict').then(d => {
+    const parse = (text, isPhrase) => {
+      for (const line of String(text || '').split('\n')) {
+        const t = line.replace(/\r$/, '');
+        if (!t) continue;
+        const i = t.indexOf('\t');
+        if (i <= 0) continue;
+        const k = t.slice(0, i);
+        const v = t.slice(i + 1).trim().split(/\s+/)[0] || '';
+        if (!k || !v) continue;
+        const kr = Array.from(k), vr = Array.from(v);
+        if (!isPhrase) {
+          if (kr.length === 1 && vr.length >= 1) T2S_CHARS.set(kr[0], vr[0]);
+        } else {
+          T2S_PHRASES.set(k, vr[0]);
+          T2S_FIRST.add(kr[0]);
+        }
+      }
+    };
+    parse(d.chars, false);
+    parse(d.phrases, true);
+    DICT_READY = true;
+  }).catch(e => {
+    console.warn('繁简字典加载失败，简体显示将降级为原文', e);
+    DICT_READY = true;
+  });
+  return dictPromise;
+}
+
+/* 繁转简：与 Go 端 t2s() 同算法——最长短语优先、从左到右单遍扫描，余下逐字映射。
+   词典全部是等长映射，因此转换前后字符数不变，检索高亮区间可直接复用。 */
+function t2s(s) {
+  if (s === null || s === undefined) return '';
+  s = String(s);
+  if (!s || !T2S_CHARS.size || !/[^\x00-\x7f]/.test(s)) return s;
+  const rs = Array.from(s);
+  let out = '', i = 0;
+  while (i < rs.length) {
+    let hit = false;
+    if (T2S_FIRST.has(rs[i]) && i + 1 < rs.length) {
+      const maxL = Math.min(rs.length - i, 20);
+      for (let l = maxL; l >= 2; l--) {
+        const v = T2S_PHRASES.get(rs.slice(i, i + l).join(''));
+        if (v !== undefined) { out += v; i += l; hit = true; break; }
+      }
+    }
+    if (hit) continue;
+    const v = T2S_CHARS.get(rs[i]);
+    out += (v !== undefined ? v : rs[i]);
+    i += 1;
+  }
+  return out;
+}
+
+/* 按当前简繁偏好返回显示文本：简体模式转简体，繁体模式保持原文 */
+function L(s) {
+  if (s === null || s === undefined) return '';
+  return LANG === 's' ? t2s(s) : String(s);
+}
+
+/* 刷新顶栏简繁按钮的选中态 */
+function updateLangUI() {
+  document.documentElement.dataset.lang = LANG;
+  const btn = $('#lang-btn');
+  if (!btn) return;
+  $$('button[data-l]', btn).forEach(el => el.classList.toggle('on', el.dataset.l === LANG));
+  btn.title = LANG === 's' ? '当前：简体 · 点击切换为繁体' : '当前：繁体 · 点击切换为简体';
+}
+
 /* ---------------- 基础工具 ---------------- */
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -148,6 +229,7 @@ async function render() {
   window.scrollTo(0, 0);
   app.innerHTML = '<div class="loading"><div class="spinner"></div>正在展卷…</div>';
   try {
+    if (LANG === 's' && !DICT_READY) await loadDict();
     let html = '';
     if (path === '/' || path === '') html = await viewHome();
     else if (path === '/search') html = await viewSearch(query);
@@ -179,14 +261,16 @@ function setActiveNav(path) {
 }
 
 /* ---------------- 公共片段 ---------------- */
+/* 列表卡片：按全局简繁偏好显示标题、词牌、作者、摘句（高亮区间两体等长通用） */
 function workCard(w, opts = {}) {
-  const title = w.title || w.rhythmic || '(无题)';
-  const rhy = (w.rhythmic && w.rhythmic !== title) ? w.rhythmic : '';
+  const titleRaw = w.title || w.rhythmic || '(无题)';
+  const title = L(titleRaw);
+  const rhy = (w.rhythmic && w.rhythmic !== titleRaw) ? L(w.rhythmic) : '';
   const tags = (w.tags || '').split(',').filter(Boolean);
-  const tagHtml = tags.length ? '<span class="wc-tag">' + esc(tags[0]) + (tags.length > 1 ? ' +' + (tags.length - 1) : '') + '</span>' : '';
+  const tagHtml = tags.length ? '<span class="wc-tag">' + esc(L(tags[0])) + (tags.length > 1 ? ' +' + (tags.length - 1) : '') + '</span>' : '';
   const rhyHtml = rhy ? '<span class="wc-rhy">' + mark(rhy, w.rhythmic_hl) + '</span>' : '';
-  const auth = w.author ? '<span class="wc-author">' + mark(w.author, w.author_hl) + (w.dynasty ? ' · ' + esc(w.dynasty) : '') + '</span>' : '';
-  const ex = w.excerpt ? '<div class="wc-excerpt">' + mark(w.excerpt, w.excerpt_hl) + '</div>' : '';
+  const auth = w.author ? '<span class="wc-author">' + mark(L(w.author), w.author_hl) + (w.dynasty ? ' · ' + esc(L(w.dynasty)) : '') + '</span>' : '';
+  const ex = w.excerpt ? '<div class="wc-excerpt">' + mark(L(w.excerpt), w.excerpt_hl) + '</div>' : '';
   const foot = [];
   if (w.collection && !opts.hideCollection) foot.push(esc(w.collection));
   if (w.char_count) foot.push(esc(w.char_count) + ' 字');
@@ -200,15 +284,16 @@ function workCard(w, opts = {}) {
 
 /* 名篇条目：左侧为原书序号，右侧为诗题、作者与摘句 */
 function masterpieceRow(w, ord, compact) {
-  const title = w.title || w.rhythmic || '(无题)';
-  const rhy = (w.rhythmic && w.rhythmic !== title) ? w.rhythmic : '';
+  const titleRaw = w.title || w.rhythmic || '(无题)';
+  const title = L(titleRaw);
+  const rhy = (w.rhythmic && w.rhythmic !== titleRaw) ? L(w.rhythmic) : '';
   return '<a class="mp-row' + (compact ? ' sm' : '') + '" href="#/work/' + w.id + '">' +
     '<span class="mp-no"><small>第</small>' + (ord ? cnNum(ord) : '·') + '<small>篇</small></span>' +
     '<span class="mp-main">' +
     '<span class="mp-head"><span class="mp-title">' + esc(title) + '</span>' +
     (rhy ? '<span class="wc-rhy">' + esc(rhy) + '</span>' : '') +
-    '<span class="wc-author">' + esc(w.author || '佚名') + (w.dynasty ? ' · ' + esc(w.dynasty) : '') + '</span></span>' +
-    (w.excerpt ? '<span class="mp-ex">' + esc(w.excerpt) + '</span>' : '') +
+    '<span class="wc-author">' + esc(L(w.author || '佚名')) + (w.dynasty ? ' · ' + esc(L(w.dynasty)) : '') + '</span></span>' +
+    (w.excerpt ? '<span class="mp-ex">' + esc(L(w.excerpt)) + '</span>' : '') +
     '</span></a>';
 }
 
@@ -278,8 +363,8 @@ async function viewHome() {
   const scrollCard = (p, label) => p ? (
     '<a class="scroll-card" href="#/work/' + p.id + '">' +
     '<span class="scroll-tag">每日一首 · ' + esc(label) + '</span>' +
-    '<span class="scroll-poem">' + esc(vLines(p.content, 5, 9)) + '</span>' +
-    '<span class="scroll-by">' + esc(p.author || '佚名') + '　' + esc(p.title || (p.rhythmic || '').split('・')[0] || '') + '</span>' +
+    '<span class="scroll-poem">' + esc(vLines(L(p.content), 5, 9)) + '</span>' +
+    '<span class="scroll-by">' + esc(L(p.author || '佚名')) + '　' + esc(L(p.title || (p.rhythmic || '').split('・')[0] || '')) + '</span>' +
     '</a>'
   ) : '';
 
@@ -357,21 +442,21 @@ async function viewSearch(query) {
     '<button type="button" class="chip' + (datasets.includes(d.key) ? ' on' : '') + '" data-facet="ds" data-val="' + d.key + '">' + esc(d.name) + '<span class="n">' + fmt(d.count) + '</span></button>'
   ).join('');
   const dyChips = (fc.dynasties || []).map(d =>
-    '<button type="button" class="chip' + (dynasty === d.name ? ' on' : '') + '" data-facet="dyn" data-val="' + esc(d.name) + '">' + esc(d.name) + '<span class="n">' + fmt(d.count) + '</span></button>'
+    '<button type="button" class="chip' + (dynasty === d.name ? ' on' : '') + '" data-facet="dyn" data-val="' + esc(d.name) + '">' + esc(L(d.name)) + '<span class="n">' + fmt(d.count) + '</span></button>'
   ).join('');
   const allTags = fc.tags || [];
   const TAG_LIMIT = 18;
   const tagOpen = !!window.__tagOpen;
   const shownTags = tagOpen ? allTags : allTags.slice(0, TAG_LIMIT);
   const tgChips = shownTags.map(t =>
-    '<button type="button" class="chip' + (tag === t.name ? ' on' : '') + '" data-facet="tag" data-val="' + esc(t.name) + '">' + esc(t.name) + '<span class="n">' + fmt(t.count) + '</span></button>'
+    '<button type="button" class="chip' + (tag === t.name ? ' on' : '') + '" data-facet="tag" data-val="' + esc(t.name) + '">' + esc(L(t.name)) + '<span class="n">' + fmt(t.count) + '</span></button>'
   ).join('') + (allTags.length > TAG_LIMIT
     ? '<button type="button" class="chip chip-more" data-tag-toggle="1">' + (tagOpen ? '收起 ▴' : '展开全部 ' + allTags.length + ' 个 ▾') + '</button>' : '');
 
   const af = [];
   datasets.forEach(d => af.push('<span class="af-tag">分集：' + esc(d) + '<button type="button" data-af="ds" data-val="' + esc(d) + '" aria-label="移除">×</button></span>'));
-  if (dynasty) af.push('<span class="af-tag">朝代：' + esc(dynasty) + '<button type="button" data-af="dyn" aria-label="移除">×</button></span>');
-  if (tag) af.push('<span class="af-tag">标签：' + esc(tag) + '<button type="button" data-af="tag" aria-label="移除">×</button></span>');
+  if (dynasty) af.push('<span class="af-tag">朝代：' + esc(L(dynasty)) + '<button type="button" data-af="dyn" aria-label="移除">×</button></span>');
+  if (tag) af.push('<span class="af-tag">标签：' + esc(L(tag)) + '<button type="button" data-af="tag" aria-label="移除">×</button></span>');
 
   const sortTabs = (res.browse ? SORT_TABS.filter(x => x[0] !== 'relevance') : SORT_TABS).map(([k, label]) =>
     '<button type="button" class="' + (sort === k ? 'on' : '') + '" data-sort="' + k + '">' + label + '</button>'
@@ -407,7 +492,7 @@ async function viewSearch(query) {
     '<div class="panel syntax-tip" style="margin-top:18px"><h2>检索语法 <small>小提示</small></h2>' +
     '<p class="small muted">· 多个关键词用空格分隔，表示同时包含：<code>明月 故乡</code></p>' +
     '<p class="small muted">· 关键词前加 <code>-</code> 表示排除：<code>明月 -李白</code></p>' +
-    '<p class="small muted">· 可输入简体检索，原文保持繁体展示：<code>春风 又绿江南岸</code></p>' +
+    '<p class="small muted">· 简体 / 繁体均可检索，默认简体展示，右上角可切换全站简繁：<code>春风 又绿江南岸</code></p>' +
     '</div>' +
     '</section>' +
     '</div></div>';
@@ -487,14 +572,15 @@ function afterMasterpiece(query) {
 }
 
 /* ---------------- 作品详情 ---------------- */
-async function viewWork(id, query) {
+async function viewWork(id) {
   const d = await api('/api/work/' + encodeURIComponent(id));
-  const simp = query.simp === '1';
-  const content = simp ? (d.content_s || d.content) : d.content;
+  /* 正文显示跟随全局简繁偏好（顶部按钮切换，localStorage 记忆） */
+  const content = LANG === 's' && d.content_s ? d.content_s : d.content;
   const lines = String(content || '').split('\n');
   while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
   const strain = d.strain_lines || [];
-  const useStrain = !simp && strain.some(x => x && x.trim());
+  /* 繁简字典为等长映射，平仄标注与正文行一一对齐，简体模式下同样可显示 */
+  const useStrain = strain.some(x => x && x.trim());
   const linesHtml = lines.map((ln, i) => {
     if (!ln.trim()) return '<span class="poem-line">&nbsp;</span>';
     const st = useStrain && strain[i] ? strain[i] : '';
@@ -502,25 +588,25 @@ async function viewWork(id, query) {
       (st ? '<span class="strain">' + esc(st) + '</span>' : '') + '</span>';
   }).join('');
 
-  const title = d.title || d.rhythmic || '(无题)';
+  const title = L(d.title || d.rhythmic || '(无题)');
   const crumb = [];
-  if (d.collection) crumb.push('<a href="' + buildHash('/search', { dataset: d.dataset }) + '">' + esc(d.collection) + '</a>');
-  if (d.book) crumb.push('<a href="#/book/' + d.book.id + '">' + esc(d.book.title) + '</a>');
-  if (d.volume) crumb.push(esc(d.volume));
-  if (d.section) crumb.push(esc(d.section));
-  if (d.chapter) crumb.push(esc(d.chapter));
+  if (d.collection) crumb.push('<a href="' + buildHash('/search', { dataset: d.dataset }) + '">' + esc(L(d.collection)) + '</a>');
+  if (d.book) crumb.push('<a href="#/book/' + d.book.id + '">' + esc(L(d.book.title)) + '</a>');
+  if (d.volume) crumb.push(esc(L(d.volume)));
+  if (d.section) crumb.push(esc(L(d.section)));
+  if (d.chapter) crumb.push(esc(L(d.chapter)));
 
   const metaPills = [];
-  if (d.dynasty) metaPills.push('<span class="pill">' + esc(d.dynasty) + '</span>');
-  if (d.collection) metaPills.push('<span class="pill">' + esc(d.collection) + '</span>');
+  if (d.dynasty) metaPills.push('<span class="pill">' + esc(L(d.dynasty)) + '</span>');
+  if (d.collection) metaPills.push('<span class="pill">' + esc(L(d.collection)) + '</span>');
   metaPills.push('<span class="pill">' + fmtExact(d.char_count) + ' 字 · ' + fmtExact(d.line_count) + ' 句</span>');
-  (d.tags || []).forEach(t => metaPills.push('<a class="pill tags" href="' + buildHash('/search', { tag: t }) + '">' + esc(t) + '</a>'));
+  (d.tags || []).forEach(t => metaPills.push('<a class="pill tags" href="' + buildHash('/search', { tag: t }) + '">' + esc(L(t)) + '</a>'));
 
   const ai = d.author_info;
   const authorBlock = ai ? (
     '<div class="panel">' +
-    '<h2>作者 <small><a href="' + buildHash('/author/' + encodeURIComponent(ai.name_s || d.author_s || d.author), {}) + '">查看 ' + esc(ai.name) + ' 的全部 ' + fmtExact(ai.work_count) + ' 首作品 →</a></small></h2>' +
-    '<p class="bio-text">' + esc(ai.bio || '暂无小传。') + '</p>' +
+    '<h2>作者 <small><a href="' + buildHash('/author/' + encodeURIComponent(ai.name_s || d.author_s || d.author), {}) + '">查看 ' + esc(L(ai.name)) + ' 的全部 ' + fmtExact(ai.work_count) + ' 首作品 →</a></small></h2>' +
+    '<p class="bio-text">' + esc(L(ai.bio) || '暂无小传。') + '</p>' +
     (ai.datasets && ai.datasets.length ? '<div class="detail-meta" style="justify-content:flex-start;margin-top:10px">' +
       ai.datasets.map(x => '<a class="pill" href="' + buildHash('/search', { q: ai.name_s || d.author_s || d.author, field: 'author', dataset: x.key }) + '">' + esc(x.name) + ' ' + fmtExact(x.count) + ' 首</a>').join('') + '</div>' : '') +
     '</div>'
@@ -533,22 +619,21 @@ async function viewWork(id, query) {
     '<div class="panel poem-panel">' +
     '<span class="poem-seal" aria-hidden="true">詩</span>' +
     '<div class="detail-head">' +
-    '<h1>' + esc(title) + (d.title && d.rhythmic ? '<span class="rhy">' + esc(d.rhythmic) + '</span>' : '') + '</h1>' +
-    '<div class="byline">' + (d.author ? (d.author_s ? '<a href="' + buildHash('/author/' + encodeURIComponent(d.author_s), {}) + '">' + esc(d.author) + '</a>' : esc(d.author)) : '佚名') + (d.dynasty ? ' · ' + esc(d.dynasty) : '') + '</div>' +
+    '<h1>' + esc(title) + (d.title && d.rhythmic ? '<span class="rhy">' + esc(L(d.rhythmic)) + '</span>' : '') + '</h1>' +
+    '<div class="byline">' + (d.author ? (d.author_s ? '<a href="' + buildHash('/author/' + encodeURIComponent(d.author_s), {}) + '">' + esc(L(d.author)) + '</a>' : esc(L(d.author))) : '佚名') + (d.dynasty ? ' · ' + esc(L(d.dynasty)) : '') + '</div>' +
     '</div>' +
     '<div class="poem-body"><span class="poem-lines">' + linesHtml + '</span></div>' +
-    (d.content_s && d.content_s !== d.content ? '<div class="toggle-row"><a class="btn ghost sm" href="' + buildHash('/work/' + d.id, simp ? {} : { simp: '1' }) + '">' + (simp ? '恢复繁体原文' : '切换简体展示') + '</a></div>' : '') +
-    (d.notes ? '<div class="poem-note"><b>注释：</b><br>' + esc(d.notes) + '</div>' : '') +
+    (d.notes ? '<div class="poem-note"><b>注释：</b><br>' + esc(L(d.notes)) + '</div>' : '') +
     (d.meta ? '<div class="poem-note muted small">' + esc(d.meta) + '</div>' : '') +
     '<div class="detail-meta">' + metaPills.join('') + '</div>' +
     ((d.prev || d.next) ? '<div class="nav-prev-next">' +
-      (d.prev ? '<a href="#/work/' + d.prev.id + '">‹ 上一篇：' + esc(d.prev.title) + '</a>' : '<span></span>') +
-      (d.next ? '<a class="nxt" href="#/work/' + d.next.id + '">下一篇：' + esc(d.next.title) + ' ›</a>' : '<span></span>') +
+      (d.prev ? '<a href="#/work/' + d.prev.id + '">‹ 上一篇：' + esc(L(d.prev.title)) + '</a>' : '<span></span>') +
+      (d.next ? '<a class="nxt" href="#/work/' + d.next.id + '">下一篇：' + esc(L(d.next.title)) + ' ›</a>' : '<span></span>') +
       '</div>' : '') +
     '</div>' +
     authorBlock +
-    (d.same_author && d.same_author.length ? '<div class="panel"><h2>' + esc(d.author || '') + ' 的其他作品 <small>按收录顺序</small></h2>' + relList(d.same_author) + '</div>' : '') +
-    (d.same_rhythm && d.same_rhythm.length ? '<div class="panel"><h2>同词牌「' + esc(d.rhythmic) + '」 <small>按收录顺序</small></h2>' + relList(d.same_rhythm) + '</div>' : '') +
+    (d.same_author && d.same_author.length ? '<div class="panel"><h2>' + esc(L(d.author || '')) + ' 的其他作品 <small>按收录顺序</small></h2>' + relList(d.same_author) + '</div>' : '') +
+    (d.same_rhythm && d.same_rhythm.length ? '<div class="panel"><h2>同词牌「' + esc(L(d.rhythmic)) + '」 <small>按收录顺序</small></h2>' + relList(d.same_rhythm) + '</div>' : '') +
     '</div>';
 }
 
@@ -562,10 +647,10 @@ async function viewAuthors(query) {
   const res = await api('/api/authors', { q, sort, page, size });
   window.__authorState = { q, sort, page };
   const items = res.items || [];
-  const cards = items.map(a => '<a class="author-card" href="' + buildHash('/author/' + encodeURIComponent(a.name_s), {}) + '">' +
-    '<div><span class="an">' + esc(a.name) + '</span><span class="ad">' + esc(a.dynasty || '') + '</span></div>' +
+  const cards = items.map(a => '<a class="author-card" href="' + buildHash('/author/' + encodeURIComponent(a.name_s || a.name), {}) + '">' +
+    '<div><span class="an">' + esc(L(a.name)) + '</span><span class="ad">' + esc(L(a.dynasty || '')) + '</span></div>' +
     '<div class="astat">' + fmtExact(a.work_count) + ' 首' + (a.char_count ? ' · ' + fmt(a.char_count) + ' 字' : '') + '</div>' +
-    (a.bio ? '<div class="abio">' + esc(a.bio) + '</div>' : '') +
+    (a.bio ? '<div class="abio">' + esc(L(a.bio)) + '</div>' : '') +
     '</a>').join('');
   return '<div class="wrap">' +
     '<div class="page-head"><h1>作者名录</h1><p class="page-sub">共 ' + fmtExact(res.total) + ' 位' + (q ? ' · 前缀「' + esc(q) + '」' : '') + ' · 按作品数量、字数或姓名浏览</p></div>' +
@@ -607,16 +692,16 @@ async function viewAuthor(rawName, query) {
   const items = res.items || [];
   const dsPills = (a.datasets || []).map(d => '<span class="pill">' + esc(d.name) + ' ' + fmtExact(d.count) + ' 首</span>').join('');
   return '<div class="wrap">' +
-    '<div class="crumb"><a href="#/authors">作者名录</a> <i>/</i> ' + esc(a.name) + '</div>' +
+    '<div class="crumb"><a href="#/authors">作者名录</a> <i>/</i> ' + esc(L(a.name)) + '</div>' +
     '<div class="panel">' +
     '<div class="author-head">' +
-    '<div class="avat">' + esc((a.name_s || a.name || '?').slice(0, 1)) + '</div>' +
+    '<div class="avat">' + esc(Array.from(L(a.name_s || a.name || '?')).slice(0, 1).join('')) + '</div>' +
     '<div style="flex:1;min-width:240px">' +
-    '<h1>' + esc(a.name) + ' <small>' + esc(a.dynasty || '') + '</small></h1>' +
+    '<h1>' + esc(L(a.name)) + ' <small>' + esc(L(a.dynasty || '')) + '</small></h1>' +
     '<div class="detail-meta" style="justify-content:flex-start">' +
     '<span class="pill">作品 ' + fmtExact(res.total) + ' 首</span>' + dsPills + '</div>' +
     '</div></div>' +
-    (a.bio ? '<p class="bio-text" style="margin-top:14px">' + esc(a.bio) + '</p>' : '<p class="muted small" style="margin-top:12px">暂无作者小传。</p>') +
+    (a.bio ? '<p class="bio-text" style="margin-top:14px">' + esc(L(a.bio)) + '</p>' : '<p class="muted small" style="margin-top:12px">暂无作者小传。</p>') +
     '</div>' +
     '<div class="panel">' +
     '<h2>作品列表 <small>' + (res.total ? '第 ' + res.page + ' 页' : '') + '</small></h2>' +
@@ -648,9 +733,9 @@ async function viewBooks() {
   });
   const catHtml = cats.map(c => {
     const list = byCat[c].map(b => '<a class="book-card" href="#/book/' + b.id + '">' +
-      '<div class="bt">' + esc(b.title) + '</div>' +
-      '<div class="ba">' + esc([b.author, b.dynasty].filter(Boolean).join(' · ')) + '</div>' +
-      (b.abstract ? '<div class="babs">' + esc(b.abstract) + '</div>' : '') +
+      '<div class="bt">' + esc(L(b.title_s || b.title)) + '</div>' +
+      '<div class="ba">' + esc(L([b.author, b.dynasty].filter(Boolean).join(' · '))) + '</div>' +
+      (b.abstract ? '<div class="babs">' + esc(L(b.abstract)) + '</div>' : '') +
       '<div class="bfoot"><span>' + fmtExact(b.work_count) + ' 篇</span><span>' + fmt(b.char_count) + ' 字</span>' + (b.intro_len ? '<span>含导读</span>' : '') + '</div>' +
       '</a>').join('');
     return '<div class="cat-title">' + esc(c) + ' <small>' + byCat[c].length + ' 部</small></div>' +
@@ -673,15 +758,15 @@ async function viewBook(id) {
       '</details>';
   }).join('');
   return '<div class="wrap">' +
-    '<div class="crumb"><a href="#/books">典籍文库</a> <i>/</i> ' + esc(b.title) + '</div>' +
+    '<div class="crumb"><a href="#/books">典籍文库</a> <i>/</i> ' + esc(L(b.title)) + '</div>' +
     '<div class="panel">' +
-    '<h1 class="book-title">' + esc(b.title) + '</h1>' +
-    (b.author || b.category ? '<p class="muted small">' + esc([b.author, b.category].filter(Boolean).join(' · ')) + '</p>' : '') +
-    (b.abstract ? '<p class="bio-text" style="margin-top:10px">' + esc(b.abstract) + '</p>' : '') +
+    '<h1 class="book-title">' + esc(L(b.title)) + '</h1>' +
+    (b.author || b.category ? '<p class="muted small">' + esc(L([b.author, b.category].filter(Boolean).join(' · '))) + '</p>' : '') +
+    (b.abstract ? '<p class="bio-text" style="margin-top:10px">' + esc(L(b.abstract)) + '</p>' : '') +
     '<div class="detail-meta" style="justify-content:flex-start">' +
     '<span class="pill">' + fmtExact(b.work_count) + ' 篇</span><span class="pill">' + fmt(b.char_count) + ' 字</span>' +
     '<span class="pill">' + groups.length + ' 个分组</span></div>' +
-    (b.intro ? '<details style="margin-top:14px"><summary class="intro-toggle">展开导读</summary><div class="bio-text" style="margin-top:10px;white-space:pre-line">' + esc(b.intro) + '</div></details>' : '') +
+    (b.intro ? '<details style="margin-top:14px"><summary class="intro-toggle">展开导读</summary><div class="bio-text" style="margin-top:10px;white-space:pre-line">' + esc(L(b.intro)) + '</div></details>' : '') +
     '</div>' +
     '<div class="panel">' + (gHtml || '<p class="muted">暂无篇目</p>') + '</div>' +
     '</div>';
@@ -722,16 +807,16 @@ async function viewStats() {
 
     '<div class="cols-2">' +
     '<div class="panel"><h2>按朝代分布</h2><div class="bar-chart">' +
-    s.dynasties.map(d => barRow(d.name, d.count, maxDy, 'alt')).join('') + '</div></div>' +
+    s.dynasties.map(d => barRow(L(d.name), d.count, maxDy, 'alt')).join('') + '</div></div>' +
     '<div class="panel"><h2>词牌 / 诗体使用最多</h2><div class="bar-chart">' +
-    s.top_rhythmic.map(r => barRow(r.name, r.count, maxRh, 'alt')).join('') + '</div></div>' +
+    s.top_rhythmic.map(r => barRow(L(r.name), r.count, maxRh, 'alt')).join('') + '</div></div>' +
     '</div>' +
 
     '<div class="cols-2">' +
     '<div class="panel"><h2>作品最多的作者 <small>前 20 位</small></h2><div class="bar-chart">' +
-    s.top_authors.map(a => barRow(a.name, a.work_count, maxAu, '')).join('') + '</div></div>' +
+    s.top_authors.map(a => barRow(L(a.name), a.work_count, maxAu, '')).join('') + '</div></div>' +
     '<div class="panel"><h2>专题标签 <small>按收录数前 24 个</small></h2><div class="bar-chart">' +
-    (fc.tags || []).slice(0, 24).map(t => barRow(t.name, t.count, maxTag, 'gold')).join('') + '</div></div>' +
+    (fc.tags || []).slice(0, 24).map(t => barRow(L(t.name), t.count, maxTag, 'gold')).join('') + '</div></div>' +
     '</div>' +
 
     '<div class="panel"><h2>数据集明细</h2>' +
@@ -777,6 +862,15 @@ function afterRender(path, query) {
     const cur = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = cur;
     localStorage.setItem('poetry-theme', cur);
+  });
+  updateLangUI();
+  const lb = $('#lang-btn');
+  if (lb) lb.addEventListener('click', async () => {
+    LANG = LANG === 's' ? 't' : 's';
+    try { localStorage.setItem('poetry-lang', LANG); } catch (e) { /* 忽略 */ }
+    updateLangUI();
+    if (LANG === 's' && !DICT_READY) await loadDict();
+    render();
   });
   const rb = $('#random-btn');
   if (rb) rb.addEventListener('click', async () => {

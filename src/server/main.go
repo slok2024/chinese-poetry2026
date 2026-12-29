@@ -56,19 +56,34 @@ func (s *Service) Close() {
 // svcMu 串行化服务的启停，避免两次启停交错操作全局数据库句柄
 var svcMu sync.Mutex
 
-// defaultDBPath 依次寻找：可执行文件同目录的 poetry.db → F:/中华诗歌/poetry.db → 当前目录的 poetry.db
+// defaultDBPath 返回默认数据库路径：优先使用可执行文件同目录下的 poetry.db，
+// 其次使用当前工作目录下的 poetry.db。两者都不存在时仍返回可执行文件同目录路径，
+// 这样把程序和数据库一起拷到任意文件夹（或改名）都能直接使用，不依赖任何固定目录。
 func defaultDBPath() string {
-	cands := []string{}
+	exeDir := ""
 	if exe, err := os.Executable(); err == nil {
-		cands = append(cands, filepath.Join(filepath.Dir(exe), "poetry.db"))
+		if real, err2 := filepath.EvalSymlinks(exe); err2 == nil {
+			exe = real
+		}
+		exeDir = filepath.Dir(exe)
 	}
-	cands = append(cands, "F:/中华诗歌/poetry.db", "poetry.db")
+	cands := []string{}
+	if exeDir != "" {
+		cands = append(cands, filepath.Join(exeDir, "poetry.db"))
+	}
+	cands = append(cands, "poetry.db")
 	for _, p := range cands {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			if abs, err := filepath.Abs(p); err == nil {
+				return abs
+			}
 			return p
 		}
 	}
-	return "F:/中华诗歌/poetry.db"
+	if exeDir != "" {
+		return filepath.Join(exeDir, "poetry.db")
+	}
+	return "poetry.db"
 }
 
 // buildMux 组装全部接口与内嵌前端的路由表
@@ -91,6 +106,7 @@ func buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"status": "ok"})
 	})
+	mux.HandleFunc("GET /api/dict", hDict)
 
 	// 静态前端：/ 开头全部交给嵌入文件系统的文件服务
 	sub, err := fs.Sub(webFS, "web")
@@ -146,6 +162,7 @@ func serve(cfg Config) (*Service, error) {
 		db = nil
 		return nil, fmt.Errorf("数据库缺少统计信息，请重新运行建库脚本")
 	}
+	resetCaches()
 	getStats()
 	initCaches()
 

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -51,6 +52,37 @@ var (
 	statsOnce  sync.Once
 )
 
+// checkDBFile 快速校验用户手动选择的文件是否为可用的诗词数据库。
+// 只读打开，检查核心数据表与统计信息是否存在，不修改文件内容。
+func checkDBFile(path string) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("无法读取所选文件：%v", err)
+	}
+	if st.IsDir() {
+		return fmt.Errorf("所选路径是文件夹，请选择 .db 数据库文件")
+	}
+	if st.Size() < 1024 {
+		return fmt.Errorf("所选文件过小，不像是诗词数据库")
+	}
+	dsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)"
+	tdb, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return fmt.Errorf("无法打开所选文件：不是有效的 SQLite 数据库")
+	}
+	defer tdb.Close()
+	var n int
+	err = tdb.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('work','work_fts','work_tag','author','book','strain','meta')").Scan(&n)
+	if err != nil || n < 7 {
+		return fmt.Errorf("所选数据库缺少诗词数据表，不是本程序使用的数据库")
+	}
+	var raw string
+	if err := tdb.QueryRow("SELECT v FROM meta WHERE k='stats'").Scan(&raw); err != nil || raw == "" {
+		return fmt.Errorf("所选数据库缺少统计信息，无法使用")
+	}
+	return nil
+}
+
 func openDB(path string, maxConns int) error {
 	dsn := "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)&_pragma=query_only(1)"
 	if maxConns < 1 {
@@ -90,6 +122,21 @@ func getStats() *Stats {
 		}
 	})
 	return statsCache
+}
+
+// resetCaches 清空所有由数据库内容生成的进程内缓存（统计、选集目录、分面），
+// 在打开新数据库（含运行中切换数据库）后调用，避免继续沿用上一个库的数据。
+func resetCaches() {
+	statsOnce = sync.Once{}
+	statsCache = nil
+	dayOnce = sync.Once{}
+	dayTang, dayCi = nil, nil
+	tagCnt = 0
+	masterpieceOnce = sync.Once{}
+	masterpieceTags = nil
+	facetCache.Lock()
+	facetCache.m = map[string]*FacetData{}
+	facetCache.Unlock()
 }
 
 // WorkBrief 列表用的精简作品信息

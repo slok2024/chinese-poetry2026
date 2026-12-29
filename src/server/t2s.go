@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"net/http"
 	"sort"
 	"strings"
 	"unicode"
@@ -147,4 +148,11 @@ func seg(s string) string {
 	}
 	fields := strings.Fields(strings.ToLower(b.String()))
 	return strings.Join(fields, " ")
+}
+
+// hDict 返回内嵌的繁体 → 简体对照字典（逐字表 + 短语表），
+// 前端用同一套字典把数据库中未存简体副本的展示字段（朝代、作者小传、典籍导读等）统一转为简体。
+func hDict(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	writeJSON(w, map[string]any{"chars": tsCharsRaw, "phrases": tsPhrasesRaw})
 }

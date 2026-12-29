@@ -25,6 +25,9 @@
       <a href="#/stats" data-nav="stats">统计</a>
     </nav>
     <div class="head-tools">
+      <div class="lang-switch" id="lang-btn" role="group" aria-label="简繁显示切换" title="切换简体 / 繁体显示">
+        <button type="button" data-l="s" class="on">简</button><button type="button" data-l="t">繁</button>
+      </div>
       <button class="icon-btn" id="random-btn" type="button" title="随机读一首" aria-label="随机读一首">随机</button>
       <button class="icon-btn" id="theme-btn" type="button" title="切换深色 / 浅色" aria-label="切换主题">◐</button>
     </div>
@@ -37,7 +40,7 @@
   <div class="wrap">
     <p class="foot-brand">诗以言志 · 歌以咏怀</p>
     <p>数据来源：<a href="https://github.com/chinese-poetry/chinese-poetry" target="_blank" rel="noopener">chinese-poetry</a> · SQLite + FTS5 全文索引 · Go 本地服务</p>
-    <p class="muted">展示保留繁体原文 · 可用简体检索 · 空格分隔多个关键词，关键词前加 - 表示排除</p>
+    <p class="muted">默认简体显示 · 右上角可切换简繁（自动记住选择） · 可用简体检索 · 空格分隔多个关键词，关键词前加 - 表示排除</p>
   </div>
 </footer>
 
