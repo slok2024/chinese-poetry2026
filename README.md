@@ -10,7 +10,8 @@
 F:\中华诗歌\                  （此处仅为示例位置，可整体拷贝到任意目录）
 ├── chinese-poetry\         原始语料仓库（JSON 源文件）
 ├── poetry.db               SQLite 数据库（约 487 MB，含全文索引）
-├── poetry-server.exe       服务程序（带图形界面，前端已内嵌，单文件可运行）
+├── poetry-server.exe       服务程序 · 64 位版（带图形界面，前端已内嵌，单文件可运行）
+├── poetry-server-x86.exe   服务程序 · 32 位版（功能与 64 位版完全相同，供 32 位 Windows 使用）
 ├── README.md               本说明
 └── src\                    工程源码
     ├── build\build_db.py   建库脚本（Python 3）
@@ -28,7 +29,7 @@ F:\中华诗歌\                  （此处仅为示例位置，可整体拷贝�
 
 ### 双击即用
 
-直接双击 `poetry-server.exe`：
+直接双击 `poetry-server.exe`（64 位系统推荐）；若是 32 位 Windows，双击 `poetry-server-x86.exe`，两者功能、界面、用法完全一致：
 
 1. 弹出「中华诗歌 · 本地诗词服务」窗口，**自动从 exe 所在目录寻找 `poetry.db`** 并启动服务；
 2. 服务就绪后，**默认浏览器自动打开首页**；
@@ -205,10 +206,19 @@ cd /d F:\中华诗歌\src\server
 set GOMODCACHE=F:\dev\go\modcache
 set GOPROXY=off
 set GOSUMDB=off
+
+:: 64 位版
 go build -trimpath -ldflags "-H windowsgui -s -w" -o poetry-server.exe .
+
+:: 32 位版（交叉编译）
+set GOARCH=386
+go build -trimpath -ldflags "-H windowsgui -s -w" -o poetry-server-x86.exe .
+set GOARCH=amd64
 ```
 
-> 依赖：Go 1.26 及以上（go.mod 声明 `go 1.26.0`，本机使用 go1.27.5；纯 Go 数据库驱动，无需 CGO）。图形界面使用 `github.com/lxn/walk`；窗口图标与清单通过 `rsrc_windows_amd64.syso` 嵌入；前端文件位于 `src\server\web\`，通过 `//go:embed all:web` 内嵌，**修改前端后必须重新编译 exe 才生效**。
+> 两个版本共用同一份源码与同一个 `poetry.db`（数据库格式与架构无关）。窗口图标与清单通过资源文件嵌入：64 位用 `rsrc_windows_amd64.syso`，32 位用 `rsrc_windows_386.syso`（如修改了 `app.ico` 或 `poetry.manifest`，用 `rsrc -arch 386 -manifest poetry.manifest -ico app.ico -o rsrc_windows_386.syso` 与 `rsrc -arch amd64 -manifest poetry.manifest -ico app.ico -o rsrc_windows_amd64.syso` 重新生成）。
+>
+> 依赖：Go 1.26 及以上（go.mod 声明 `go 1.26.0`，本机使用 go1.27.5；纯 Go 数据库驱动，无需 CGO）。图形界面使用 `github.com/lxn/walk`；前端文件位于 `src\server\web\`，通过 `//go:embed all:web` 内嵌，**修改前端后必须重新编译 exe 才生效**。
 >
 > 若本机模块缓存不在 `F:\dev\go\modcache`，把 `GOMODCACHE` 换成实际缓存目录，或将 `GOPROXY` 设为可用的 Go 模块代理再编译。`src\server\gui_other.go` 提供非 Windows 平台的命令行桩，Windows 平台自动使用 `gui_windows.go` 的图形界面。`-H windowsgui` 让程序以窗口程序方式运行、不弹黑色控制台；若不需要图形界面，可去掉该参数编译为控制台版。
 
